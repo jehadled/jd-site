@@ -23,9 +23,10 @@ const num = (v, d) => (Number.isFinite(+v) && +v > 0 ? +v : d);
 
 function cfg(env) {
   return {
-    key: env.ANTHROPIC_API_KEY || '',
-    model: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
-    url: env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages',
+    provider: env.GEMINI_API_KEY ? 'gemini' : 'anthropic',
+    key: env.GEMINI_API_KEY || env.ANTHROPIC_API_KEY || '',
+    model: env.GEMINI_MODEL || (env.GEMINI_API_KEY ? 'gemini-2.5-flash' : (env.ANTHROPIC_MODEL || 'claude-sonnet-5-5')),
+    url: env.GEMINI_API_URL || env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages',
     maxTokens: num(env.MAX_TOKENS, 1200),
     rateMax: num(env.RATE_MAX, 20),
     rateWindowMs: num(env.RATE_WINDOW_SEC, 600) * 1000,
@@ -111,33 +112,27 @@ function buildMessages(raw, c) {
 
 /* ---------- upstream ---------- */
 async function callUpstream(c, body, signal) {
-  const doFetch = () =>
-    fetch(c.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': c.key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify(body),
-      signal,
-    });
+  const isGemini = c.provider === 'gemini';
+  const url = isGemini
+    ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(c.key)}`
+    : c.url;
+  const headers = isGemini ? { 'content-type': 'application/json' } : { 'content-type': 'application/json', 'x-api-key': c.key, 'anthropic-version': '2023-06-01' };
+  const doFetch = () => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
   let last;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await doFetch();
       if (r.ok || ![500, 502, 503, 504, 529].includes(r.status)) return r;
-      last = r;
-      try { await r.body?.cancel(); } catch { /* ignore */ }
-    } catch (e) {
-      if (signal.aborted) throw e;
-      last = e;
-    }
+      last = r; try { await r.body?.cancel(); } catch { /* ignore */ }
+    } catch (e) { if (signal.aborted) throw e; last = e; }
     if (attempt === 0) await new Promise((res) => setTimeout(res, 700));
   }
   if (last instanceof Response) return last;
   throw last;
 }
 
-function toSSE(upstream, abort, timer) {
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
+function toSSE(upstream, abort, timer, provider) {
+  const enc = new TextEncoder(), dec = new TextDecoder();
   const send = (ctrl, o) => ctrl.enqueue(enc.encode('data: ' + JSON.stringify(o) + '\n\n'));
   return new ReadableStream({
     async start(ctrl) {
@@ -145,47 +140,29 @@ function toSSE(upstream, abort, timer) {
       try {
         const reader = upstream.body.getReader();
         for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let m;
+          const { done, value } = await reader.read(); if (done) break;
+          buf += dec.decode(value, { stream: true }); let m;
           while ((m = /\r?\n\r?\n/.exec(buf))) {
-            const block = buf.slice(0, m.index);
-            buf = buf.slice(m.index + m[0].length);
-            let data = '';
-            for (const line of block.split(/\r?\n/)) if (line.startsWith('data:')) data += line.slice(5).trim();
-            if (!data) continue;
-            let ev;
-            try { ev = JSON.parse(data); } catch { continue; }
-            if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
-              sent = true;
-              send(ctrl, { t: ev.delta.text });
-            } else if (ev.type === 'message_delta' && ev.delta?.stop_reason === 'max_tokens') {
-              trunc = true;
-            } else if (ev.type === 'message_stop') {
-              finished = true;
-            } else if (ev.type === 'error') {
-              console.error('[chat] upstream stream error:', ev.error?.type);
-              failed = true;
-              send(ctrl, { error: ev.error?.type === 'overloaded_error' ? 'busy' : 'upstream', message: ev.error?.type === 'overloaded_error' ? MSG.busy : MSG.upstream });
-            }
+            const block = buf.slice(0, m.index); buf = buf.slice(m.index + m[0].length);
+            let data = ''; for (const line of block.split(/\r?\n/)) if (line.startsWith('data:')) data += line.slice(5).trim();
+            if (!data || data === '[DONE]') continue;
+            let ev; try { ev = JSON.parse(data); } catch { continue; }
+            const text = provider === 'gemini' ? (ev.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '') : (ev.delta?.type === 'text_delta' ? ev.delta.text || '' : '');
+            if (text) { sent = true; send(ctrl, { t: text }); }
+            if (provider === 'gemini' && ev.candidates?.[0]?.finishReason) finished = true;
+            if (provider !== 'gemini' && ev.type === 'message_delta' && ev.delta?.stop_reason === 'max_tokens') trunc = true;
+            if (provider !== 'gemini' && ev.type === 'message_stop') finished = true;
+            if (ev.type === 'error' || ev.error) { failed = true; send(ctrl, { error: 'upstream', message: MSG.upstream }); }
           }
         }
-        if (!failed) {
-          if (!sent) send(ctrl, { error: 'empty_reply', message: MSG.upstream });
-          else send(ctrl, { done: true, trunc, complete: finished });
-        }
-      } catch (e) {
-        console.error('[chat] stream failure:', e?.name || e);
-        try { send(ctrl, { error: 'stream', message: MSG.upstream }); } catch { /* closed */ }
-      } finally {
-        clearTimeout(timer);
-        try { ctrl.close(); } catch { /* closed */ }
-      }
+        if (!failed) { if (!sent) send(ctrl, { error: 'empty_reply', message: MSG.upstream }); else send(ctrl, { done: true, trunc, complete: finished }); }
+      } catch (e) { console.error('[chat] stream failure:', e?.name || e); try { send(ctrl, { error: 'stream', message: MSG.upstream }); } catch { /* closed */ } }
+      finally { clearTimeout(timer); try { ctrl.close(); } catch { /* closed */ } }
     },
     cancel() { clearTimeout(timer); abort.abort(); },
   });
 }
+
 
 /* ---------- main handler ---------- */
 export async function handleChat(req, env = {}, opts = {}) {
@@ -201,7 +178,7 @@ export async function handleChat(req, env = {}, opts = {}) {
   if (req.method !== 'POST') return json(405, { error: 'method', message: MSG.method }, H);
 
   if (!c.key) {
-    console.error('[chat] ANTHROPIC_API_KEY is not set');
+    console.error('[chat] No AI provider key is set');
     return json(500, { error: 'config', message: MSG.config }, H);
   }
 
@@ -228,8 +205,7 @@ export async function handleChat(req, env = {}, opts = {}) {
 
   const ctx = typeof payload.context === 'string' ? clean(payload.context).slice(0, c.maxCtxChars) : '';
 
-  const system = [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }];
-  if (ctx) system.push({ type: 'text', text: CTX_HEAD + ctx });
+  const systemText = SYSTEM_PROMPT + (ctx ? '\n\n' + CTX_HEAD + ctx : '');
 
   const abort = new AbortController();
   if (req.signal) req.signal.addEventListener('abort', () => abort.abort(), { once: true });
@@ -239,7 +215,9 @@ export async function handleChat(req, env = {}, opts = {}) {
   try {
     up = await callUpstream(
       c,
-      { model: c.model, max_tokens: c.maxTokens, stream: true, system, messages: built.messages },
+      c.provider === 'gemini'
+        ? { systemInstruction: { parts: [{ text: systemText }] }, contents: built.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), generationConfig: { maxOutputTokens: c.maxTokens } }
+        : { model: c.model, max_tokens: c.maxTokens, stream: true, system: [{ type: 'text', text: systemText }], messages: built.messages },
       abort.signal,
     );
   } catch (e) {
@@ -258,7 +236,7 @@ export async function handleChat(req, env = {}, opts = {}) {
     return json(502, { error: 'upstream', message: MSG.upstream }, H);
   }
 
-  return new Response(toSSE(up, abort, timer), {
+  return new Response(toSSE(up, abort, timer, c.provider), {
     status: 200,
     headers: {
       ...H,
