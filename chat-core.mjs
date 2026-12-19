@@ -25,7 +25,7 @@ function cfg(env) {
   return {
     provider: env.GEMINI_API_KEY ? 'gemini' : 'anthropic',
     key: env.GEMINI_API_KEY || env.ANTHROPIC_API_KEY || '',
-    model: env.GEMINI_MODEL || (env.GEMINI_API_KEY ? 'gemini-2.0-flash' : (env.ANTHROPIC_MODEL || 'claude-sonnet-5-5')),
+    model: env.GEMINI_MODEL || (env.GEMINI_API_KEY ? 'gemini-2.5-flash-lite' : (env.ANTHROPIC_MODEL || 'claude-sonnet-5-5')),
     url: env.GEMINI_API_URL || env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages',
     maxTokens: num(env.MAX_TOKENS, 1200),
     rateMax: num(env.RATE_MAX, 20),
