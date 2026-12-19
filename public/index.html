@@ -103,6 +103,9 @@ tr:hover td{background:rgba(47,123,255,.07)}section.w{padding:88px 18px}.sub{lin
 footer .note{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 .rv{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s ease}.rv.on{opacity:1;transform:none}
 </style>
+<script>window.JD_SUPABASE_CONFIG={url:'YOUR_SUPABASE_URL',anonKey:'YOUR_SUPABASE_ANON_KEY'};</script>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script defer src="./auth.js"></script>
 </head>
 <body>
 <header class="hd"><a class="lg" href="#home">JD<span>LED SCREEN OPERATOR</span></a><nav><a href="#calc">الحاسبة</a><a href="#inst">أدوات الفيديو</a><a href="#contact">تواصل</a><a class="hb" href="#calc">ابدأ الحساب</a></nav></header>
@@ -456,7 +459,7 @@ else if(ev.done){fin=true;trunc=!!ev.trunc}};
 const parse=blk=>{let d='';for(const ln of blk.split(/\r?\n/))if(ln.startsWith('data:'))d+=ln.slice(5).trim();if(!d)return;let ev;try{ev=JSON.parse(d)}catch(e){return}handle(ev)};
 try{
 arm();
-const res=await fetch(API,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:H.slice(-12),context:ctxSafe()}),signal:ctl.signal});
+const res=await fetch(API,{method:'POST',headers:{'content-type':'application/json',...(window.JD_AUTH_SESSION?.access_token?{Authorization:'Bearer '+window.JD_AUTH_SESSION.access_token}:{})},body:JSON.stringify({messages:H.slice(-12),context:ctxSafe()}),signal:ctl.signal});
 const ct=res.headers.get('content-type')||'';
 if(!res.ok||!ct.includes('text/event-stream')){let j={};try{j=await res.json()}catch(e){}throw{http:res.ok?502:res.status,msg:j.message||null}}
 if(res.body&&res.body.getReader){const rd=res.body.getReader(),dc=new TextDecoder();let buf='';
