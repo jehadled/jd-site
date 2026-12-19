@@ -31,7 +31,7 @@ function cfg(env) {
     rateMax: num(env.RATE_MAX, 20),
     rateWindowMs: num(env.RATE_WINDOW_SEC, 600) * 1000,
     upstreamTimeoutMs: num(env.UPSTREAM_TIMEOUT_MS, 60000),
-    allowed: (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    allowed: (env.ALLOWED_ORIGINS || 'https://jihad-2026-led-tools.github.io').split(',').map((s) => s.trim()).filter(Boolean),
     maxMsgs: 20,
     maxUserChars: 2000,
     maxAssistantChars: 6000,
