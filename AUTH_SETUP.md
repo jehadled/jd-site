@@ -1,22 +1,30 @@
 # إعداد نظام الحسابات — JD LED Tools
 
-## ما تم تنفيذه
+تمت إضافة بوابة دخول إجبارية للموقع مع دعم البريد وكلمة المرور، Google، Apple، ورقم الهاتف عبر SMS. الجلسة تحفظ تلقائياً في المتصفح، ويوجد تسجيل خروج واستعادة كلمة المرور. الحاسبة وأدوات الفيديو والشات لا تصبح قابلة للاستخدام من الواجهة قبل وجود مستخدم مسجل.
 
-- تسجيل حساب جديد وتسجيل الدخول والخروج واستعادة كلمة المرور عبر Supabase Auth.
-- واجهة عربية RTL مضافة فوق التصميم الحالي بدون حذف الحاسبة أو الشات أو أدوات الفيديو.
-- حفظ الجلسة محليًا عبر Supabase client مع تحديث تلقائي للتوكن.
-- ملف `supabase.sql` ينشئ جدول `profiles` ويفعّل RLS بحيث يرى المستخدم ملفه فقط.
-- الشات يرسل Bearer session token عند تسجيل الدخول، مع بقاء Gemini API key داخل Cloudflare Secret فقط.
-- `security.mjs` يضيف ترويسات حماية للـ Worker. ملف `security.mjs` لم يكن موجودًا قبل هذا الفرع.
+## إعداد Supabase
 
-## الإعداد المطلوب في Supabase
+أنشئ أو استخدم مشروع Supabase، ثم من **Project Settings → API** انسخ Project URL وanon public key فقط. نفّذ ملف `supabase.sql` في SQL Editor، وبعدها ضع القيم الحقيقية مكان `YOUR_SUPABASE_URL` و`YOUR_SUPABASE_ANON_KEY` داخل إعداد الصفحة.
 
-1. أنشئ/استخدم مشروع Supabase.
-2. من Project Settings → API انسخ **Project URL** و**anon public key** فقط. الـ anon key ليس مفتاحًا سريًا، لكن لا تضع `service_role` key في الموقع.
-3. نفّذ محتوى `supabase.sql` من SQL Editor.
-4. من Authentication → URL Configuration أضف رابط الموقع القديم ضمن Site URL/Redirect URLs، مثل:
-   `https://jihad-2026-led-tools.github.io/2026/`
-5. ضع القيم في `window.JD_SUPABASE_CONFIG` داخل `index.html` على فرع `auth` مكان `YOUR_SUPABASE_URL` و`YOUR_SUPABASE_ANON_KEY`.
-6. فعّل Confirm email إذا أردت إلزام المستخدم بتأكيد بريده. رابط الاستعادة يعود إلى نفس صفحة الموقع.
+في **Authentication → URL Configuration** استخدم:
 
-لا يحتاج Worker إلى Supabase service-role secret لهذه النسخة؛ ولا يتم وضع Gemini أو service-role keys في الواجهة.
+```text
+Site URL: https://jd-led-site.ghad951357.workers.dev/
+Redirect URL: https://jd-led-site.ghad951357.workers.dev/**
+Redirect URL: https://jihad-2026-led-tools.github.io/2026/**
+```
+
+من **Authentication → Providers** فعّل Email. ولتفعيل Google وApple، أنشئ OAuth application في Google Cloud وApple Developer وأدخل Client ID وClient Secret وبيانات callback التي يعرضها Supabase. لتفعيل الهاتف، فعّل Phone واربط مزود SMS مثل Twilio أو MessageBird أو Vonage داخل Supabase؛ هذه البيانات لا توضع في ملفات المشروع.
+
+## متغيرات Worker
+
+أضف متغيرات Runtime/Secrets للمشروع `jd-led-site`:
+
+```text
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+```
+
+أبقِ `GEMINI_API_KEY` كـ Secret. بعد ذلك انشر فرع `auth`. يتحقق Worker من رمز Bearer عبر Supabase قبل تمرير أي طلب إلى `/api/chat`؛ الطلب بدون جلسة صالحة يرجع HTTP 401.
+
+> ملفات GitHub Pages أو Cloudflare الثابتة يمكن تقنياً تنزيلها، لكن الواجهة تقفل كل الوظائف قبل تسجيل الدخول، وAPI الشات محمي من جهة الخادم. لا تضع `service_role` أو Gemini key داخل HTML أو JavaScript.
