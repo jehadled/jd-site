@@ -169,7 +169,7 @@ export async function handleChat(req, env = {}, opts = {}) {
   const c = cfg(env);
   const cors = corsFor(req, c);
   if (!cors.ok) return json(403, { error: 'origin', message: MSG.origin });
-  const H = cors.headers;
+  const H = { ...cors.headers, 'x-worker-build': 'gemini-lite-header-1' };
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: H });
 
@@ -231,7 +231,7 @@ export async function handleChat(req, env = {}, opts = {}) {
     let detail = '';
     try { detail = (await up.text()).slice(0, 300); } catch { /* ignore */ }
     console.error('[chat] upstream status', up.status, detail); // لا نسجّل المفتاح ولا نص المستخدم
-    if (up.status === 401 || up.status === 403 || up.status === 404) return json(500, { error: 'config', message: MSG.config }, H);
+    if (up.status === 401 || up.status === 403 || up.status === 404) return json(500, { error: 'config', message: MSG.config, provider_status: up.status }, H);
     if (up.status === 429 || up.status === 529) return json(503, { error: 'busy', message: MSG.busy }, { ...H, 'retry-after': '20' });
     return json(502, { error: 'upstream', message: MSG.upstream }, H);
   }
